@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Seodra Safety | Pink Edition</title>
+    <style>
+        :root { --pink: #ff85a2; --dark-pink: #d81b60; --bg: #fcf8f9; }
+        body { font-family: sans-serif; background: var(--bg); text-align: center; padding: 20px; color: #4a4a4a; }
+        .card { background: white; padding: 30px; border-radius: 30px; box-shadow: 0 10px 25px rgba(255,182,193,0.3); max-width: 400px; margin: auto; border: 1px solid #ffdae0; }
+        h1 { color: var(--dark-pink); margin-bottom: 5px; }
+        .status-area { margin: 15px 0; font-weight: bold; font-size: 14px; }
+        .status-dot { height: 10px; width: 10px; background: #ccc; border-radius: 50%; display: inline-block; margin-right: 5px; }
+        .connected .status-dot { background: #ff4081; box-shadow: 0 0 8px #ff4081; }
+        
+        .btn { background: var(--pink); color: white; border: none; padding: 15px 30px; border-radius: 50px; cursor: pointer; font-weight: bold; width: 100%; margin-top: 10px; }
+        input, button { margin-top: 10px; }
+        input[type="tel"], input[type="file"] { width: 90%; padding: 10px; border-radius: 10px; border: 1px solid #ddd; }
+        
+        /* THE EMERGENCY OVERLAY (The Security Bypass) */
+        #panic-overlay { 
+            display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; 
+            background: red; z-index: 9999; color: white; text-align: center; padding-top: 40%;
+            animation: flash 0.5s infinite;
+        }
+        @keyframes flash { 0% { background: red; } 50% { background: black; } 100% { background: red; } }
+        .panic-btn { background: white; color: red; padding: 30px; border-radius: 50%; border: none; font-size: 1.5rem; font-weight: bold; box-shadow: 0 0 30px white; }
+    </style>
+</head>
+<body>
+
+    <div class="card">
+        <h1>Seodra</h1>
+        <p style="color: var(--pink);">Safety Bracelet Dashboard</p>
+
+        <div id="connection-status">
+            <span class="status-dot"></span>
+            <span id="status-text">Disconnected</span>
+        </div>
+        <button class="btn" onclick="connectToBracelet()">Connect Bracelet</button>
+
+        <hr style="margin: 20px 0; border: 0; border-top: 1px dashed var(--pink);">
+
+        <div style="text-align: left;">
+            <label id="labelContact" contenteditable="true" onblur="saveLabel('labelContact')"><b>Emergency Number:</b></label>
+            <input type="tel" id="emergencyNumber" placeholder="e.g. 999 or +44...">
+            
+            <label style="display: block; margin-top: 15px;"><b>Fake Call Voice:</b></label>
+            <input type="file" id="audioPicker" accept="audio/*">
+            <p id="audioStatus" style="font-size: 10px; color: gray;">No custom audio.</p>
+        </div>
+
+        <button class="btn" style="background: #4CAF50;" id="saveBtn" onclick="saveSettings()">Save Settings</button>
+        <button onclick="resetDefaults()" style="background:none; border:none; color:#bbb; font-size:10px; cursor:pointer; margin-top:10px;">Reset Everything</button>
+    </div>
+
+    <audio id="fakeCallAudio"></audio>
+    <audio id="sirenAudio" src="https://www.soundjay.com/buttons/beep-01a.mp3" loop></audio>
+
+    <div id="panic-overlay" onclick="executeCall()">
+        <h1 id="panic-title">EMERGENCY!</h1>
+        <p>TAP ANYWHERE TO DIAL NOW</p>
+        <button class="panic-btn">📞 CALL</button>
+        <p style="margin-top: 50px;" onclick="event.stopPropagation(); stopPanic();">Cancel</p>
+    </div>
+
+    <script>
+        const SERVICE_UUID = '19b10000-e8f2-537e-4f6c-d104768a1214';
+        const CHARACTERISTIC_UUID = '19b10001-e8f2-537e-4f6c-d104768a1214';
+        let braceletChar;
+        let pendingCall = "";
+
+        // 1. BLUETOOTH CONNECTION
+        async function connectToBracelet() {
+            try {
+                const device = await navigator.bluetooth.requestDevice({
+                    filters: [{ name: 'SeodraBracelet' }],
+                    optionalServices: [SERVICE_UUID]
+                });
+                const server = await device.gatt.connect();
+                const service = await server.getPrimaryService(SERVICE_UUID);
+                braceletChar = await service.getCharacteristic(CHARACTERISTIC_UUID);
+
+                document.getElementById('connection-status').className = 'connected';
+                document.getElementById('status-text').innerText = "Seodra Connected";
+                
+                await braceletChar.startNotifications();
+                braceletChar.addEventListener('characteristicvaluechanged', handleBraceletData);
+            } catch (error) { alert("Bluetooth Error: " + error); }
+        }
+
+        // 2. THE SENSOR BRIDGE (The Brain)
+        function handleBraceletData(event) {
+            const clickCount = event.target.value.getUint8(0);
+            
+            if (clickCount === 1) { // SINGLE TAP: FAKE CALL
+                const player = document.getElementById('fakeCallAudio');
+                player.play().catch(() => { triggerPanic("tel:000", "Incoming Fake Call"); });
+            } 
+            else if (clickCount === 2) { // DOUBLE TAP: SIREN & SMS
+                toggleSiren();
+                sendLocationSMS();
+            }
+            else if (clickCount >= 3) { // TRIPLE TAP: REAL CALL
+                const num = localStorage.getItem('seodra_contact') || "999";
+                triggerPanic(num, "Emergency Call");
+            }
+        }
+
+        // 3. SECURITY OVERRIDE (Forcing the call to happen)
+        function triggerPanic(number, title) {
+            pendingCall = number;
+            document.getElementById('panic-title').innerText = title;
+            document.getElementById('panic-overlay').style.display = 'block';
+        }
+
+        function executeCall() {
+            if (pendingCall) { window.location.href = "tel:" + pendingCall; }
+            stopPanic();
+        }
+
+        function stopPanic() {
+            document.getElementById('panic-overlay').style.display = 'none';
+            document.getElementById('sirenAudio').pause();
+        }
+
+        // 4. FUNCTIONAL FEATURES
+        function toggleSiren() {
+            const siren = document.getElementById('sirenAudio');
+            siren.paused ? siren.play() : siren.pause();
+        }
+
+        function sendLocationSMS() {
+            const num = localStorage.getItem('seodra_contact') || "999";
+            navigator.geolocation.getCurrentPosition((pos) => {
+                const map = `https://www.google.com/maps?q=${pos.coords.latitude},${pos.coords.longitude}`;
+                window.location.href = `sms:${num}?body=I need help! Location: ${map}`;
+            });
+        }
+
+        // 5. SETTINGS & STORAGE
+        function saveSettings() {
+            localStorage.setItem('seodra_contact', document.getElementById('emergencyNumber').value);
+            alert("Settings Saved!");
+        }
+
+        function saveLabel(id) {
+            localStorage.setItem('seodra_label_' + id, document.getElementById(id).innerText);
+        }
+
+        window.onload = function() {
+            document.getElementById('emergencyNumber').value = localStorage.getItem('seodra_contact') || "";
+            const savedLabel = localStorage.getItem('seodra_label_labelContact');
+            if(savedLabel) document.getElementById('labelContact').innerText = savedLabel;
+        };
+
+        document.getElementById('audioPicker').addEventListener('change', function() {
+            if (this.files[0]) {
+                const player = document.getElementById('fakeCallAudio');
+                player.src = URL.createObjectURL(this.files[0]);
+                document.getElementById('audioStatus').innerText = "✅ Audio Loaded";
+            }
+        });
+
+        function resetDefaults() { if(confirm("Reset all?")){ localStorage.clear(); location.reload(); } }
+    </script>
+</body>
+</html>
